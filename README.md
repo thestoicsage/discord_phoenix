@@ -10,6 +10,9 @@ memory, verifies them, and then resumes the process. The executable on disk
 stays byte-for-byte original. The helper exits immediately after launch, so it
 adds no background service, driver, or scheduled task.
 
+The included GUI lets you choose the Discord Canary folder or the actual
+executable if the install was moved or the file was renamed.
+
 > **Unofficial project.** Not affiliated with or endorsed by Discord. Use at
 > your own risk. Runtime modification of the client may violate Discord's Terms
 > of Service.
@@ -19,7 +22,7 @@ adds no background service, driver, or scheduled task.
 - [Requirements](#requirements)
 - [Step 1 - Install Discord Canary](#step-1---install-discord-canary)
 - [Step 2 - Install Python](#step-2---install-python)
-- [Step 3 - Run the helper](#step-3---run-the-helper)
+- [Step 3 - Open the GUI](#step-3---open-the-gui)
 - [What the helper changes](#what-the-helper-changes)
 - [Diagnostics](#diagnostics)
 - [Troubleshooting](#troubleshooting)
@@ -32,13 +35,16 @@ adds no background service, driver, or scheduled task.
 
 - Windows 10 or 11, 64-bit.
 - 64-bit Python 3.10 or newer (only needed for the helper, not for Discord).
-- Discord **Canary** installed normally for the current Windows user.
+- Discord **Canary** installed for the current Windows user.
 
-The helper expects the standard per-user install under:
+The GUI defaults to the standard per-user install under:
 
 ```text
 %LOCALAPPDATA%\DiscordCanary
 ```
+
+If Canary is installed elsewhere, or the executable was renamed, use the GUI to
+select the actual folder or executable.
 
 ## Step 1 - Install Discord Canary
 
@@ -76,35 +82,52 @@ You should see `Python 3.10` or newer. If Windows opens the Microsoft Store
 instead, install Python from python.org and disable the `python.exe` app
 execution alias in Windows Settings.
 
-## Step 3 - Run the helper
+## Step 3 - Open the GUI
 
 1. Download this repository (**Code > Download ZIP**) and extract it, or
-   clone it. Place the folder anywhere, for example:
+   clone it. The package is expected under:
 
    ```text
    D:\discord\phoenix-runtime
    ```
 
+   The GUI loads `phoenix_runtime.py` from its own folder, so the whole package
+   can be moved together.
+
 2. Make sure Canary is fully closed.
 
-3. Double-click:
+3. Double-click either:
 
    ```text
+   D:\discord\phoenix-runtime\phoenix_gui.pyw
    D:\discord\phoenix-runtime\run_phoenix.bat
    ```
 
-   Administrator rights are not required. Do not run Canary itself as
-   administrator.
+   `run_phoenix.bat` only locates 64-bit Python and opens the GUI.
 
-4. Canary starts and should open directly on **Friends**, without the Phoenix
-   access screen.
+4. The location field defaults to:
 
-The batch file finds a suitable 64-bit Python installation, then starts the
-quiet wrapper `phoenix_runtime.pyw`. If you prefer a terminal:
+   ```text
+   %LOCALAPPDATA%\DiscordCanary
+   ```
+
+   If Canary is installed elsewhere, or its executable was renamed, click
+   **Folder...** or **EXE...** and select the correct folder or executable.
+
+5. Click **Check install** to validate the selected build, then
+   **Launch Canary**.
+
+Canary should open directly on **Friends**, without the Phoenix access screen.
+The GUI passes the selected path to the helper as `--target`.
+
+Administrator rights are not required. Do not run Canary itself as
+administrator.
+
+If you prefer a terminal:
 
 ```powershell
 cd /d D:\discord\phoenix-runtime
-python phoenix_runtime.py
+python phoenix_runtime.py --target "C:\path\to\DiscordCanary.exe"
 ```
 
 Before launching, the helper creates or updates:
@@ -136,11 +159,13 @@ created process's memory:
 | Access-screen selector | `89 D8` | `B0 02` |
 
 Nothing is written to `DiscordCanary.exe` or any other executable. The helper
-also validates the installed build before touching it:
+also validates the selected build before touching it:
 
-- Reads the installed version from
-  `%LOCALAPPDATA%\DiscordCanary\install-state\phoenix.toml`.
-- Falls back to the newest `phoenix-*` folder if that pointer is missing.
+- Accepts the folder or executable selected in the GUI as `--target`.
+- For a folder, checks `install-state\phoenix.toml`, then the newest
+  `phoenix-*` subfolder, then any executable in that folder.
+- Reads the build version from a `phoenix-<version>` folder or nearby
+  `install-state`; otherwise records it as a custom build.
 - Checks the PE layout and requires exactly one match for each code signature.
 - Verifies the campaign string, function prologue, denial branch, and
   access-screen state mapper.
@@ -155,11 +180,15 @@ Run these from the helper folder:
 ```powershell
 cd /d D:\discord\phoenix-runtime
 
-# Validate the installed build without launching anything.
+# Validate the default installation without launching anything.
 python phoenix_runtime.py --check
 
+# Validate a specific folder or executable (what the GUI does).
+python phoenix_runtime.py --target "C:\path\to\DiscordCanary.exe" --check
+python phoenix_runtime.py --target "C:\path\to\DiscordCanary" --check
+
 # Apply the patch to a suspended test process, verify it, then stop that process.
-python phoenix_runtime.py --test
+python phoenix_runtime.py --target "C:\path\to\DiscordCanary.exe" --test
 ```
 
 `--check` and `--test` only read the executable. `--test` creates a suspended
@@ -182,25 +211,30 @@ Phoenix 2.0.101368: signature validation passed
 
 | Problem | Fix |
 | --- | --- |
+| The GUI does not open | Run `python D:\discord\phoenix-runtime\phoenix_gui.pyw` from Command Prompt to see the error. Usually Python or Tkinter is missing. |
 | The batch window closes immediately | Open Command Prompt, run `D:\discord\phoenix-runtime\run_phoenix.bat`, and read the error. Usually Python is missing. |
 | `64-bit Python 3.10 or newer was not found` | Install 64-bit Python from python.org and enable **Add python.exe to PATH**. |
-| `Discord Canary is already running` | Quit Canary completely, including the tray icon, then run the batch file again. |
-| `Unsupported build` or a signature error | The installed Phoenix build has different code. No patch was applied and nothing was launched. Check `python phoenix_runtime.py --check` and wait for a helper update. |
-| "No Access" still appears | Make sure Canary was started by `run_phoenix.bat`, not by the normal shortcut, autostart, or a self-restart after an update. Quit it fully and relaunch through the helper. |
+| `No Discord Canary executable found` | Click **EXE...** and select the actual `DiscordCanary.exe`, even if it has been renamed. |
+| `Discord Canary is already running` | Quit Canary completely, including the tray icon, then run the GUI again. |
+| `Unsupported build` or a signature error | The selected executable has different code. No patch was applied and nothing was launched. Use **Check install** with the correct executable and wait for a helper update. |
+| "No Access" still appears | Make sure Canary was started with **Launch Canary**, not by the normal shortcut, autostart, or a self-restart after an update. Quit it fully and relaunch through the GUI. |
 | Antivirus warning | The helper writes to a suspended child process it just created. That is the intended runtime-only mechanism. No Discord executable is modified. |
-| App not found under `%LOCALAPPDATA%\DiscordCanary` | Reinstall Canary from the official download link above, then start it once before using the helper. |
+| App not found under `%LOCALAPPDATA%\DiscordCanary` | Reinstall Canary from the official download link above, or use **EXE...** to select a custom location. |
 
 ## Discord updates
 
-Canary updates by installing a new `phoenix-<version>` folder. The helper reads
-`install-state\phoenix.toml` on every launch and automatically targets the new
-build.
+Canary updates by installing a new `phoenix-<version>` folder. With the default
+location, the helper reads `install-state\phoenix.toml` on every launch and
+automatically targets the new build.
+
+If you selected a custom folder or executable in the GUI, select it again after
+the update if the path changed.
 
 If an update changes the relevant code layout, the helper fails closed and
 reports an unsupported build instead of launching an unvalidated executable.
 
 After Canary updates or restarts itself, quit it completely and start it again
-through `run_phoenix.bat`.
+through the GUI.
 
 ## Uninstall
 
@@ -224,9 +258,9 @@ MIT. See [LICENSE](LICENSE).
 
 | File | Purpose |
 | --- | --- |
+| `phoenix_gui.pyw` | GUI launcher with folder/executable selection. |
 | `phoenix_runtime.py` | Runtime helper and build validation. |
-| `phoenix_runtime.pyw` | Quiet wrapper for double-clicking. |
-| `run_phoenix.bat` | Finds 64-bit Python 3.10+ and starts the helper. |
+| `run_phoenix.bat` | Finds 64-bit Python 3.10+ and opens the GUI. |
 | `README.md` | This guide. |
 | `LICENSE` | MIT license. |
 | `.gitignore` | Keeps generated logs and records out of Git. |

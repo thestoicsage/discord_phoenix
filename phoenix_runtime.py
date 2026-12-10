@@ -8,6 +8,7 @@ written. The helper exits after launch, so it adds no background task.
 Usage:
     python phoenix_runtime.py --check
     python phoenix_runtime.py --test
+    python phoenix_runtime.py --target "C:\path\to\DiscordCanary.exe"
     python phoenix_runtime.py
 """
 
@@ -204,17 +205,86 @@ class Image:
         return sites, states[0] == "patched"
 
 
-def selected_target(root=DISCORD_DIR):
+def _read_version(root):
+    state_path = Path(root) / "install-state" / "phoenix.toml"
+    if not state_path.is_file():
+        return None
+    state = state_path.read_text(encoding="utf-8")
+    match = re.search(r'(?m)^\s*next\s*=\s*"(\d+\.\d+\.\d+)"\s*$', state)
+    return match.group(1) if match else None
+
+
+def _version_key(folder):
+    match = re.fullmatch(r"phoenix-(\d+)\.(\d+)\.(\d+)", folder.name)
+    return tuple(int(part) for part in match.groups()) if match else (0, 0, 0)
+
+
+def _find_executable(folder):
+    folder = Path(folder)
+    preferred = folder / "DiscordCanary.exe"
+    if preferred.is_file():
+        return preferred
+    exes = sorted(
+        (path for path in folder.glob("*.exe") if path.is_file()),
+        key=lambda path: path.name.lower())
+    return exes[0] if exes else None
+
+
+def _explicit_target(target, root=None):
+    target = Path(target).resolve()
+    version = None
+    match = re.fullmatch(r"phoenix-(\d+\.\d+\.\d+)", target.parent.name)
+    if match:
+        version = match.group(1)
+    if version is None:
+        version = _read_version(target.parent)
+    if version is None:
+        version = _read_version(target.parent.parent)
+    if version is None and root is not None:
+        version = _read_version(root)
+    return (version or "custom"), target
+
+
+def selected_target(root=DISCORD_DIR, target=None):
     root = Path(root).resolve()
+    if target is not None:
+        candidate = Path(target).expanduser()
+        if candidate.is_dir():
+            candidate = candidate.resolve()
+            match = re.fullmatch(r"phoenix-(\d+\.\d+\.\d+)", candidate.name)
+            if match:
+                exe = _find_executable(candidate)
+                if exe is not None:
+                    return _explicit_target(exe, candidate.parent)
+            if (candidate / "install-state" / "phoenix.toml").is_file():
+                return selected_target(candidate)
+            folders = sorted(
+                (path for path in candidate.glob("phoenix-*") if path.is_dir()),
+                key=_version_key, reverse=True)
+            for folder in folders:
+                exe = _find_executable(folder)
+                if exe is not None:
+                    return _explicit_target(exe, candidate)
+            if (candidate / "install-state").is_dir():
+                raise PatchError(
+                    f"Discord Canary Phoenix is not installed under {candidate}. "
+                    "Start Canary once so it can finish installing Phoenix, or "
+                    "use EXE... to select the actual executable.")
+            exe = _find_executable(candidate)
+            if exe is not None:
+                return _explicit_target(exe, candidate.parent)
+            raise PatchError(f"No Discord Canary executable found under {candidate}.")
+        if not candidate.is_file():
+            raise PatchError(f"Selected Discord Canary path does not exist: {candidate}")
+        return _explicit_target(candidate, root)
+
     state_path = root / "install-state" / "phoenix.toml"
     version = None
     if state_path.is_file():
-        state = state_path.read_text(encoding="utf-8")
-        match = re.search(r'(?m)^\s*next\s*=\s*"(\d+\.\d+\.\d+)"\s*$', state)
-        if not match:
+        version = _read_version(root)
+        if version is None:
             raise PatchError(
                 f"Cannot safely determine the installed Phoenix version from {state_path}.")
-        version = match.group(1)
     else:
         candidates = []
         for folder in root.glob("phoenix-*"):
@@ -314,14 +384,16 @@ def record_payload(validation):
 
 def save_record(validation, records=RECORDS):
     records.mkdir(exist_ok=True)
-    path = records / f"runtime-{validation.version}.json"
+    suffix = (f"custom-{validation.sha256[:12]}"
+              if validation.version == "custom" else validation.version)
+    path = records / f"runtime-{suffix}.json"
     payload = record_payload(validation)
     if path.exists():
         try:
             existing = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
             raise PatchError(f"Existing runtime record is unreadable: {path}") from error
-        for key in ("schema", "mode", "version", "executable", "size", "sha256", "sites"):
+        for key in ("schema", "mode", "version", "size", "sha256", "sites"):
             if existing.get(key) != payload[key]:
                 raise PatchError(
                     f"Existing runtime record does not match this build: {path}. "
@@ -341,7 +413,9 @@ def save_record(validation, records=RECORDS):
 
 
 def print_validation(validation):
-    print(f"Phoenix {validation.version}: signature validation passed")
+    label = (validation.version if validation.version != "custom"
+             else "custom build")
+    print(f"Phoenix {label}: signature validation passed")
     print(f"  executable: {validation.target}")
     print(f"  size: {validation.size:,} bytes")
     print(f"  sha256: {validation.sha256}")
@@ -757,6 +831,9 @@ def main(argv=None):
     parser.add_argument(
         "--launch", action="store_true",
         help="launch Canary (the default action)")
+    parser.add_argument(
+        "--target", metavar="PATH",
+        help="Discord Canary install folder or executable to use")
     args, extra = parser.parse_known_args(argv)
     if args.check and args.test:
         parser.error("--check and --test are mutually exclusive")
@@ -770,7 +847,7 @@ def main(argv=None):
     mutex = None
     try:
         ensure_launcher_settings()
-        version, target = selected_target(DISCORD_DIR)
+        version, target = selected_target(DISCORD_DIR, args.target)
         validation = validate(version, target)
         if validation.patched_on_disk:
             raise PatchError(
@@ -795,7 +872,10 @@ def main(argv=None):
             logging.info("Another runtime helper is already launching Canary; exiting.")
             return 0
 
-        state = win.existing_state(DISCORD_DIR, target, validation.sites)
+        target_root = (target.parent.parent
+                       if re.fullmatch(r"phoenix-\d+\.\d+\.\d+", target.parent.name)
+                       else target.parent)
+        state = win.existing_state(target_root, target, validation.sites)
         if state == "patched":
             logging.info("Canary is already running with the runtime patch; exiting.")
             return 0

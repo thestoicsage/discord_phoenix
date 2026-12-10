@@ -2,9 +2,9 @@
 setlocal EnableExtensions
 cd /d "%~dp0"
 
-set "SCRIPT=%~dp0phoenix_runtime.pyw"
+set "SCRIPT=%~dp0phoenix_gui.pyw"
 if not exist "%SCRIPT%" (
-    echo [ERROR] phoenix_runtime.pyw is missing next to this file.
+    echo [ERROR] phoenix_gui.pyw is missing next to this file.
     pause
     exit /b 1
 )
