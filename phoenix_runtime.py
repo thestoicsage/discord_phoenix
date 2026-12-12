@@ -1,12 +1,18 @@
-"""Run Discord Canary with Phoenix's access gate bypassed in memory only.
+r"""Run Discord Canary with Phoenix's access gate bypassed in memory only.
 
 The installer-owned executable is validated read-only. A suspended child
 process is created, two verified code bytes are changed in that process's
 private memory, and the process is resumed. The executable file is never
 written. The helper exits after launch, so it adds no background task.
 
+When the default installation has no Phoenix build yet, use --prepare first.
+It writes the Phoenix launcher setting, starts Canary once so its updater
+installs the Phoenix build, and closes Canary again. A normal launch only
+patches an already-installed Phoenix build.
+
 Usage:
     python phoenix_runtime.py --check
+    python phoenix_runtime.py --prepare
     python phoenix_runtime.py --test
     python phoenix_runtime.py --target "C:\path\to\DiscordCanary.exe"
     python phoenix_runtime.py
@@ -29,6 +35,7 @@ import re
 import struct
 import subprocess
 import sys
+import time
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 LOCAL_APPDATA = Path(os.environ.get(
@@ -64,11 +71,14 @@ CREATE_UNICODE_ENVIRONMENT = 0x00000400
 STARTF_USESHOWWINDOW = 0x00000001
 SW_SHOWNORMAL = 1
 PAGE_EXECUTE_READWRITE = 0x40
+PROCESS_TERMINATE = 0x0001
 PROCESS_VM_READ = 0x0010
 PROCESS_QUERY_INFORMATION = 0x0400
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 TH32CS_SNAPPROCESS = 0x00000002
 ERROR_ALREADY_EXISTS = 183
+POLL_INTERVAL = 2.0
+PHOENIX_INSTALL_TIMEOUT = 900
 MUTEX_NAME = r"Local\DiscordCanaryPhoenixRuntimeAccess"
 
 
@@ -268,8 +278,9 @@ def selected_target(root=DISCORD_DIR, target=None):
             if (candidate / "install-state").is_dir():
                 raise PatchError(
                     f"Discord Canary Phoenix is not installed under {candidate}. "
-                    "Start Canary once so it can finish installing Phoenix, or "
-                    "use EXE... to select the actual executable.")
+                    "Use Install / Update Phoenix in the launcher (or run "
+                    "--prepare) so Canary can install it, or use EXE... to "
+                    "select the actual executable.")
             exe = _find_executable(candidate)
             if exe is not None:
                 return _explicit_target(exe, candidate.parent)
@@ -294,7 +305,9 @@ def selected_target(root=DISCORD_DIR, target=None):
                 candidates.append((key, match.group(1)))
         if not candidates:
             raise PatchError(
-                f"Discord Canary Phoenix is not installed under {root}.")
+                f"Discord Canary Phoenix is not installed under {root}. "
+                "Use Install / Update Phoenix in the launcher (or run "
+                "--prepare) so Canary can install it.")
         version = max(candidates)[1]
     target = (root / f"phoenix-{version}" / "DiscordCanary.exe").resolve()
     if not target.is_file():
@@ -348,6 +361,133 @@ def ensure_launcher_settings(discord_dir=DISCORD_DIR, settings_path=SETTINGS_PAT
             temporary.unlink()
     logging.info("Ensured %s contains %s", settings_path, desired)
     return settings_path
+
+
+def phoenix_installed(root=DISCORD_DIR):
+    """Return True when the Phoenix distribution is fully installed under root."""
+    root = Path(root)
+    state_path = root / "install-state" / "phoenix.toml"
+    if not state_path.is_file():
+        return False
+    try:
+        version = _read_version(root)
+    except OSError:
+        return False
+    if version is None:
+        return False
+    executable = root / f"phoenix-{version}" / "DiscordCanary.exe"
+    return executable.is_file()
+
+
+def _running_build(win, root=DISCORD_DIR):
+    """True when the Canary app (not the root launcher) is running from root."""
+    root = Path(root)
+    for _, path in win.list_canary_processes():
+        if path.name.lower() == "discordcanary.exe" and path.parent.parent == root:
+            return True
+    return False
+
+
+def _stock_launch_command(root=DISCORD_DIR):
+    """Command that starts Canary through its own launcher."""
+    root = Path(root)
+    launcher = root / "DiscordCanary.exe"
+    if launcher.is_file():
+        return [str(launcher)]
+    update = root / "Update.exe"
+    if update.is_file():
+        return [str(update), "--processStart", "DiscordCanary.exe"]
+    return None
+
+
+def wait_for_phoenix(root=DISCORD_DIR, timeout=PHOENIX_INSTALL_TIMEOUT):
+    """Block until Canary's updater has installed the Phoenix build."""
+    deadline = time.monotonic() + timeout
+    last_note = time.monotonic()
+    while True:
+        if phoenix_installed(root):
+            try:
+                return selected_target(root)
+            except PatchError:
+                pass
+        if time.monotonic() >= deadline:
+            raise PatchError(
+                "Timed out waiting for Discord Canary to install the Phoenix "
+                "build. Launch Canary normally once from the Start menu or "
+                "desktop shortcut, let the update finish, then try again.")
+        if time.monotonic() - last_note >= 30:
+            print("  still waiting for the Phoenix update to finish...",
+                  flush=True)
+            last_note = time.monotonic()
+        time.sleep(POLL_INTERVAL)
+
+
+def wait_for_running_build(win, root=DISCORD_DIR, timeout=300):
+    """Wait until the Canary launcher has started the app it just installed."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if _running_build(win, root):
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def stop_canary(win, root=DISCORD_DIR, timeout=30):
+    """Close every Discord Canary process running from root. Returns a count."""
+    root_key = _path_key(root)
+    deadline = time.monotonic() + timeout
+    stopped = 0
+    while True:
+        running = [
+            pid for pid, path in win.list_canary_processes()
+            if _path_key(path).startswith(root_key + os.sep)]
+        if not running:
+            return stopped
+        for pid in running:
+            if win.terminate_pid(pid):
+                stopped += 1
+        if time.monotonic() >= deadline:
+            raise PatchError(
+                "Discord Canary is still running and could not be closed. "
+                "Quit it completely (including the tray icon) and try again.")
+        time.sleep(0.25)
+
+
+def prepare_phoenix(win):
+    """Write the Phoenix setting, let Canary install/update, then close it."""
+    root = DISCORD_DIR
+    print("Step 1/3: launcher_settings.toml points at the Phoenix distribution.",
+          flush=True)
+    closed = stop_canary(win, root)
+    if closed:
+        print("  closed a running Discord Canary first.", flush=True)
+    launcher = _stock_launch_command(root)
+    if launcher is None:
+        raise PatchError(
+            f"Discord Canary's launcher was not found under {root}. Install "
+            "Discord Canary and open it once, then try again.")
+
+    print("Step 2/3: starting Discord Canary to install or update Phoenix. "
+          "This can take a few minutes on the first run...", flush=True)
+    try:
+        subprocess.Popen(launcher, cwd=str(root))
+    except OSError as error:
+        raise PatchError(
+            f"Could not start Discord Canary to install Phoenix: {error}") from error
+
+    wait_for_phoenix(root)
+    if not wait_for_running_build(win, root):
+        print("  could not confirm that Canary opened; continuing.",
+              flush=True)
+    print("Step 3/3: closing Canary...", flush=True)
+    stop_canary(win, root)
+    # The updater can race us and respawn the app while it settles.
+    time.sleep(2)
+    stop_canary(win, root)
+    version, target = selected_target(root)
+    print(f"Phoenix {version} is ready. Click Launch Canary to start it.",
+          flush=True)
+    return version, target
 
 
 def validate(version, target):
@@ -696,6 +836,18 @@ class Win32:
         except Exception:
             logging.exception("Could not terminate the suspended process")
 
+    def terminate_pid(self, pid):
+        handle = self.kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
+        if not handle:
+            return False
+        try:
+            return bool(self.kernel32.TerminateProcess(handle, 1))
+        except Exception:
+            logging.exception("Could not terminate process %s", pid)
+            return False
+        finally:
+            self.kernel32.CloseHandle(handle)
+
     def close_process_info(self, info):
         if info.hThread:
             self.kernel32.CloseHandle(info.hThread)
@@ -826,6 +978,10 @@ def main(argv=None):
         "--check", action="store_true",
         help="validate the installed build without launching it")
     parser.add_argument(
+        "--prepare", action="store_true",
+        help="write the Phoenix launcher setting, install or update Phoenix, "
+             "then close Canary")
+    parser.add_argument(
         "--test", action="store_true",
         help="validate and test the memory patch on a suspended process, then stop it")
     parser.add_argument(
@@ -835,8 +991,8 @@ def main(argv=None):
         "--target", metavar="PATH",
         help="Discord Canary install folder or executable to use")
     args, extra = parser.parse_known_args(argv)
-    if args.check and args.test:
-        parser.error("--check and --test are mutually exclusive")
+    if sum([args.check, args.prepare, args.test]) > 1:
+        parser.error("--check, --prepare, and --test are mutually exclusive")
     app_args = clean_app_args(extra)
 
     logging.basicConfig(
@@ -847,17 +1003,33 @@ def main(argv=None):
     mutex = None
     try:
         ensure_launcher_settings()
+        if args.check:
+            version, target = selected_target(DISCORD_DIR, args.target)
+            validation = validate(version, target)
+            if validation.patched_on_disk:
+                raise PatchError(
+                    "The installed executable contains the access patch on disk. "
+                    "This helper is runtime-only; restore the original executable first.")
+            print_validation(validation)
+            return 0
+
+        win = Win32()
+        mutex, already_running = win.create_mutex(MUTEX_NAME)
+        if already_running:
+            logging.info("Another runtime helper is already launching Canary; exiting.")
+            return 0
+
+        if args.prepare:
+            prepare_phoenix(win)
+            return 0
+
         version, target = selected_target(DISCORD_DIR, args.target)
+
         validation = validate(version, target)
         if validation.patched_on_disk:
             raise PatchError(
                 "The installed executable contains the access patch on disk. "
                 "This helper is runtime-only; restore the original executable first.")
-        if args.check:
-            print_validation(validation)
-            return 0
-
-        win = Win32()
         if args.test:
             launch_suspended(win, target, validation.sites, test=True)
             print(f"Runtime patch test passed for Phoenix {version}; "
@@ -865,11 +1037,6 @@ def main(argv=None):
             for site in validation.sites:
                 print(f"  {site.name}: rva {site.rva:#x}; "
                       f"{site.original.hex(' ')} -> {site.patched.hex(' ')}")
-            return 0
-
-        mutex, already_running = win.create_mutex(MUTEX_NAME)
-        if already_running:
-            logging.info("Another runtime helper is already launching Canary; exiting.")
             return 0
 
         target_root = (target.parent.parent
