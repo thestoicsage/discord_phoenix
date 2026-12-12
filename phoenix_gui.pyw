@@ -11,14 +11,23 @@ import threading
 import traceback
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
-from tkinter.scrolledtext import ScrolledText
+from tkinter import filedialog, ttk
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 HELPER = SCRIPT_DIR / "phoenix_runtime.py"
 DEFAULT_ROOT = Path(os.environ.get(
     "LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "DiscordCanary"
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+BACKGROUND = "#111319"
+PANEL = "#1b1f2a"
+FIELD = "#141822"
+BORDER = "#343c4e"
+TEXT = "#f3f5fc"
+MUTED = "#b3bdd1"
+ACCENT = "#b5bdff"
+SUCCESS = "#81e0bd"
+ERROR = "#ffaaa9"
 
 
 def _pythonw():
@@ -33,63 +42,145 @@ def _pythonw():
 class PhoenixGui:
     def __init__(self, root):
         self.root = root
-        self.root.title("Discord Canary Phoenix Launcher")
-        self.root.minsize(700, 470)
+        self.root.title("Phoenix Launcher · Discord Canary")
+        self.root.configure(background=BACKGROUND)
         self.path_var = tk.StringVar(value=str(DEFAULT_ROOT))
         self._queue = queue.Queue()
         self._busy = False
+        self._configure_styles()
         self._build()
-        self.root.after(100, self._poll)
-        self.root.after(250, lambda: self.check(quiet=True))
+        self.path_var.trace_add("write", self._path_changed)
+        self._path_changed()
+        self._poll_job = self.root.after(100, self._poll)
+        self._startup_job = self.root.after_idle(self.check)
+        self.root.bind("<Destroy>", self._on_destroy, add="+")
+
+    def _configure_styles(self):
+        style = ttk.Style(self.root)
+        style.theme_use("clam")
+        style.configure(".", background=BACKGROUND, foreground=TEXT,
+                        font=("Segoe UI", 10))
+        style.configure("Card.TFrame", background=PANEL, bordercolor=BORDER,
+                        borderwidth=1, relief="solid")
+        style.configure("Kicker.TLabel", foreground=ACCENT,
+                        font=("Segoe UI", 9, "bold"))
+        style.configure("Title.TLabel", font=("Segoe UI", 26, "bold"))
+        style.configure("Subtitle.TLabel", foreground=MUTED)
+        style.configure("Card.TLabel", background=PANEL)
+        style.configure("Section.Card.TLabel", font=("Segoe UI", 12, "bold"))
+        style.configure("Hint.Card.TLabel", foreground=MUTED,
+                        font=("Segoe UI", 9))
+        style.configure("State.Card.TLabel", font=("Segoe UI", 10, "bold"))
+
+        style.configure("TEntry", fieldbackground=FIELD, padding=(9, 7),
+                        insertcolor=TEXT, selectbackground="#454d8f",
+                        selectforeground=TEXT, bordercolor=BORDER,
+                        lightcolor=FIELD, darkcolor=FIELD)
+        style.map("TEntry", bordercolor=[("focus", ACCENT)],
+                  foreground=[("disabled", MUTED)])
+
+        style.configure("TButton", width=-1, padding=(12, 7), background="#282e3d",
+                        bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER,
+                        focuscolor=ACCENT)
+        style.map("TButton", background=[("disabled", PANEL),
+                                         ("pressed", "#202533"),
+                                         ("active", "#343c50")],
+                  foreground=[("disabled", MUTED)],
+                  bordercolor=[("focus", ACCENT)])
+        style.configure("Primary.TButton", background="#5058ce",
+                        foreground="#ffffff", bordercolor="#7078ef",
+                        lightcolor="#7078ef", darkcolor="#7078ef",
+                        font=("Segoe UI", 10, "bold"))
+        style.map("Primary.TButton", background=[("disabled", "#2a2e49"),
+                                                 ("pressed", "#444bb6"),
+                                                 ("active", "#5961d8")],
+                  bordercolor=[("disabled", BORDER), ("focus", ACCENT)])
+
+        style.configure("TScrollbar", troughcolor=FIELD, background=BORDER,
+                        bordercolor=FIELD, lightcolor=BORDER, darkcolor=BORDER,
+                        arrowcolor=MUTED)
+        style.map("TScrollbar", background=[("active", "#4a556d")])
+        style.configure("Horizontal.TProgressbar", troughcolor=FIELD,
+                        background=ACCENT, bordercolor=BORDER,
+                        lightcolor=ACCENT, darkcolor=ACCENT, thickness=7)
 
     def _build(self):
-        outer = ttk.Frame(self.root, padding=16)
+        outer = ttk.Frame(self.root, padding=(24, 20))
         outer.pack(fill="both", expand=True)
         outer.columnconfigure(0, weight=1)
         outer.rowconfigure(4, weight=1)
 
-        ttk.Label(
-            outer,
-            text="Discord Canary location (folder or DiscordCanary.exe)"
-        ).grid(row=0, column=0, columnspan=5, sticky="w")
+        ttk.Label(outer, text="DISCORD CANARY", style="Kicker.TLabel").grid(
+            row=0, column=0, sticky="w")
+        ttk.Label(outer, text="Phoenix Launcher", style="Title.TLabel").grid(
+            row=1, column=0, sticky="w")
+        ttk.Label(outer, text="Choose a Canary installation to check or launch.",
+                  style="Subtitle.TLabel").grid(
+            row=2, column=0, sticky="w", pady=(3, 16))
 
-        ttk.Entry(outer, textvariable=self.path_var).grid(
-            row=1, column=0, sticky="ew", pady=(4, 4))
-        ttk.Button(outer, text="Folder...", command=self.browse_folder).grid(
-            row=1, column=1, padx=(8, 0), pady=(4, 4))
-        ttk.Button(outer, text="EXE...", command=self.browse_exe).grid(
-            row=1, column=2, padx=(8, 0), pady=(4, 4))
-        ttk.Button(outer, text="Use default", command=self.use_default).grid(
-            row=1, column=3, padx=(8, 0), pady=(4, 4))
+        install = ttk.Frame(outer, style="Card.TFrame", padding=(16, 12))
+        install.grid(row=3, column=0, sticky="ew", pady=(0, 12))
+        install.columnconfigure(0, weight=1)
+        ttk.Label(install, text="Installation", style="Section.Card.TLabel").grid(
+            row=0, column=0, columnspan=4, sticky="w")
+        ttk.Label(install, text="Paste a path or browse for a folder or .exe.",
+                  style="Hint.Card.TLabel").grid(
+            row=1, column=0, columnspan=4, sticky="w", pady=(3, 8))
 
-        ttk.Label(
-            outer,
-            text=("Default: %LOCALAPPDATA%\\DiscordCanary. If the executable "
-                  "was renamed or installed elsewhere, use EXE..."),
-            foreground="#666666"
-        ).grid(row=2, column=0, columnspan=5, sticky="w", pady=(0, 10))
+        self.path_entry = ttk.Entry(install, textvariable=self.path_var, width=30)
+        self.path_entry.grid(row=2, column=0, sticky="ew")
+        self.path_entry.bind("<Return>", lambda event: self.check())
+        folder = ttk.Button(install, text="Folder...", command=self.browse_folder)
+        folder.grid(row=2, column=1, padx=(8, 0))
+        exe = ttk.Button(install, text="EXE...", command=self.browse_exe)
+        exe.grid(row=2, column=2, padx=(6, 0))
+        default = ttk.Button(install, text="Use default", command=self.use_default)
+        default.grid(row=2, column=3, padx=(6, 0))
+        self.path_controls = (self.path_entry, folder, exe, default)
 
-        ttk.Label(outer, text="Status").grid(
-            row=3, column=0, columnspan=5, sticky="w")
-        self.status = ScrolledText(
-            outer, height=10, wrap="word", state="disabled",
-            font=("Consolas", 9), relief="solid", borderwidth=1)
-        self.status.grid(
-            row=4, column=0, columnspan=5, sticky="nsew", pady=(4, 10))
-
-        actions = ttk.Frame(outer)
-        actions.grid(row=5, column=0, columnspan=5, sticky="ew")
-        actions.columnconfigure(0, weight=1)
+        actions = ttk.Frame(install, style="Card.TFrame", borderwidth=0)
+        actions.grid(row=3, column=0, columnspan=4, sticky="e", pady=(12, 0))
         self.check_button = ttk.Button(
             actions, text="Check install", command=self.check)
-        self.check_button.grid(row=0, column=1, padx=(0, 8))
+        self.check_button.grid(row=0, column=0, padx=(0, 8))
         self.launch_button = ttk.Button(
-            actions, text="Launch Canary", command=self.launch)
-        self.launch_button.grid(row=0, column=2)
+            actions, text="Launch Canary", command=self.launch,
+            style="Primary.TButton")
+        self.launch_button.grid(row=0, column=1)
 
-        ttk.Label(
-            outer, text=f"Helper: {HELPER}", foreground="#666666"
-        ).grid(row=6, column=0, columnspan=5, sticky="w", pady=(10, 0))
+        activity = ttk.Frame(outer, style="Card.TFrame", padding=(16, 12))
+        activity.grid(row=4, column=0, sticky="nsew")
+        activity.columnconfigure(0, weight=1)
+        activity.rowconfigure(2, weight=1)
+        ttk.Label(activity, text="Activity", style="Section.Card.TLabel").grid(
+            row=0, column=0, sticky="w")
+        self.progress = ttk.Progressbar(activity, mode="indeterminate", length=92)
+        self.progress.grid(row=0, column=1, sticky="e")
+        self.progress.grid_remove()
+        self.state_label = ttk.Label(activity, style="State.Card.TLabel")
+        self.state_label.grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 8))
+
+        details = ttk.Frame(activity, style="Card.TFrame")
+        details.grid(row=2, column=0, columnspan=2, sticky="nsew")
+        details.columnconfigure(0, weight=1)
+        details.rowconfigure(0, weight=1)
+        self.status = tk.Text(
+            details, width=1, height=5, wrap="word", state="disabled",
+            font=("Consolas", 10), background=FIELD, foreground=TEXT,
+            selectbackground="#454d8f", selectforeground=TEXT,
+            relief="flat", borderwidth=0, highlightthickness=1,
+            highlightbackground=FIELD, highlightcolor=ACCENT,
+            padx=9, pady=7, takefocus=True)
+        self.status.grid(row=0, column=0, sticky="nsew")
+        scrollbar = ttk.Scrollbar(details, orient="vertical", command=self.status.yview)
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        self.status.configure(yscrollcommand=scrollbar.set)
+
+        self.root.update_idletasks()
+        width = max(660, outer.winfo_reqwidth())
+        height = outer.winfo_reqheight()
+        self.root.minsize(width, height)
+        self.root.geometry(f"{max(800, width)}x{max(540, height)}")
 
     def _initial_dir(self):
         current = Path(self.path_var.get().strip() or DEFAULT_ROOT)
@@ -123,38 +214,42 @@ class PhoenixGui:
         self.path_var.set(str(DEFAULT_ROOT))
         self.check()
 
-    def check(self, quiet=False):
-        path = self.path_var.get().strip()
-        if not path:
-            self._show("Select a Discord Canary folder or executable.")
-            return
-        self._run("check", path, quiet)
-
-    def launch(self):
-        path = self.path_var.get().strip()
-        if not path:
-            self._show("Select a Discord Canary folder or executable.")
-            return
-        self._run("launch", path, False)
-
-    def _run(self, mode, path, quiet):
+    def _path_changed(self, *_):
+        self._set_controls()
         if self._busy:
             return
+        if self.path_var.get().strip():
+            self._show("Location ready to check",
+                       "Use Check install to validate the selected location.")
+        else:
+            self._show("Choose an installation",
+                       "Enter a Discord Canary folder or executable above.")
+
+    def check(self):
+        self._run("check")
+
+    def launch(self):
+        self._run("launch")
+
+    def _run(self, mode):
+        path = self.path_var.get().strip()
+        if self._busy or not path:
+            return
         if not HELPER.is_file():
-            text = f"Helper not found:\n{HELPER}"
-            self._show(text)
-            if not quiet:
-                messagebox.showerror(
-                    "Discord Canary Phoenix Launcher", text, parent=self.root)
+            self._show("Helper not found", str(HELPER), ERROR)
             return
         self._busy = True
-        self._set_buttons(False)
-        self._show("Checking the selected installation..." if mode == "check"
-                   else "Validating and launching Canary...")
+        self._set_controls()
+        self.progress.grid()
+        self.progress.start(15)
+        if mode == "check":
+            self._show("Checking installation…", path, ACCENT)
+        else:
+            self._show("Launching Canary…", path, ACCENT)
         threading.Thread(
-            target=self._worker, args=(mode, path, quiet), daemon=True).start()
+            target=self._worker, args=(mode, path), daemon=True).start()
 
-    def _worker(self, mode, path, quiet):
+    def _worker(self, mode, path):
         command = [_pythonw(), str(HELPER), "--target", path]
         if mode == "check":
             command.append("--check")
@@ -176,35 +271,46 @@ class PhoenixGui:
         except Exception as error:
             ok = False
             text = f"{type(error).__name__}: {error}"
-        self._queue.put((ok, text, quiet))
+        self._queue.put((mode, path, ok, text))
 
     def _poll(self):
         try:
-            while True:
-                ok, text, quiet = self._queue.get_nowait()
-                self._finish(ok, text, quiet)
+            result = self._queue.get_nowait()
         except queue.Empty:
-            pass
-        try:
-            if self.root.winfo_exists():
-                self.root.after(100, self._poll)
-        except tk.TclError:
-            pass
+            result = None
+        if result is not None:
+            self._finish(*result)
+        self._poll_job = self.root.after(100, self._poll)
 
-    def _finish(self, ok, text, quiet):
+    def _on_destroy(self, event):
+        if event.widget is self.root:
+            self.root.after_cancel(self._poll_job)
+            self.root.after_cancel(self._startup_job)
+
+    def _finish(self, mode, path, ok, text):
         self._busy = False
-        self._set_buttons(True)
-        self._show(text)
-        if not ok and not quiet:
-            messagebox.showerror(
-                "Discord Canary Phoenix Launcher", text, parent=self.root)
+        self.progress.stop()
+        self.progress.grid_remove()
+        if path != self.path_var.get().strip():
+            self._path_changed()
+            return
+        self._set_controls()
+        if mode == "check":
+            title = "Installation check passed" if ok else "Installation check failed"
+        else:
+            title = "Canary launched" if ok else "Launch failed"
+        self._show(title, text, SUCCESS if ok else ERROR)
 
-    def _set_buttons(self, enabled):
-        state = "normal" if enabled else "disabled"
-        self.check_button.configure(state=state)
-        self.launch_button.configure(state=state)
+    def _set_controls(self):
+        editing_state = "disabled" if self._busy else "normal"
+        for control in self.path_controls:
+            control.configure(state=editing_state)
+        action_state = editing_state if self.path_var.get().strip() else "disabled"
+        self.check_button.configure(state=action_state)
+        self.launch_button.configure(state=action_state)
 
-    def _show(self, text):
+    def _show(self, title, text, color=MUTED):
+        self.state_label.configure(text=title, foreground=color)
         self.status.configure(state="normal")
         self.status.delete("1.0", "end")
         self.status.insert("1.0", text)
@@ -217,7 +323,9 @@ def main():
     except Exception:
         pass
     root = tk.Tk()
+    root.withdraw()
     PhoenixGui(root)
+    root.deiconify()
     root.mainloop()
     return 0
 

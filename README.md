@@ -17,116 +17,49 @@ executable if the install was moved or the file was renamed.
 > your own risk. Runtime modification of the client may violate Discord's Terms
 > of Service.
 
-## Contents
+[Quick start](#quick-start) · [Using the GUI](#using-the-gui) ·
+[Troubleshooting](#troubleshooting) · [Technical details](#what-the-helper-changes)
 
-- [Requirements](#requirements)
-- [Step 1 - Install Discord Canary](#step-1---install-discord-canary)
-- [Step 2 - Install Python](#step-2---install-python)
-- [Step 3 - Open the GUI](#step-3---open-the-gui)
-- [What the helper changes](#what-the-helper-changes)
-- [Diagnostics](#diagnostics)
-- [Troubleshooting](#troubleshooting)
-- [Discord updates](#discord-updates)
-- [Uninstall](#uninstall)
-- [License](#license)
-- [Files](#files)
+## Quick start
 
-## Requirements
+Use **64-bit Windows 10 or 11**. Skip steps 1 and 2 if Canary and Python are
+already installed.
 
-- Windows 10 or 11, 64-bit.
-- 64-bit Python 3.10 or newer (only needed for the helper, not for Discord).
-- Discord **Canary** installed for the current Windows user.
+1. **Install [Discord Canary (64-bit)](https://support.discord.com/hc/en-us/articles/360035675191-Discord-Testing-Clients).**
+   Open Canary once, let first-run updates finish, then close it from the system tray.
+2. **Install [64-bit Python 3.10 or newer](https://www.python.org/downloads/windows/).**
+   Select **Add python.exe to PATH** during setup.
+3. **Extract and open the launcher.** On GitHub, choose **Code > Download ZIP**
+   and extract it anywhere. Open the extracted folder and double-click
+   `run_phoenix.bat`. Keep the launcher and helper files together.
 
-The GUI defaults to the standard per-user install under:
+## Using the GUI
 
-```text
-%LOCALAPPDATA%\DiscordCanary
-```
+On startup, the launcher checks the default location:
+`%LOCALAPPDATA%\DiscordCanary`. Look in **Activity** for the result.
 
-If Canary is installed elsewhere, or the executable was renamed, use the GUI to
-select the actual folder or executable.
+| To… | Use… |
+| --- | --- |
+| Select a different installation folder | **Folder...** |
+| Select an executable directly | **EXE...** |
+| Switch back to the standard location | **Use default** |
+| Check a path you typed or pasted | **Check install**, or press **Enter** in the path field |
 
-## Step 1 - Install Discord Canary
+The browse buttons and **Use default** check the selected path automatically.
+Editing the path clears the previous result. The **Activity** panel shows progress,
+results, and errors inline.
 
-1. Open the official Discord Testing Clients article:
+![Phoenix Launcher showing the Installation controls and the Activity panel with an example path](docs/images/launcher.png)
 
-   <https://support.discord.com/hc/en-us/articles/360035675191-Discord-Testing-Clients>
-
-2. Under **Windows**, click the **Canary 64-bit** download link. This is the
-   **Canary (Alpha)** client - not Stable and not PTB. On some versions of the
-   page the link is labelled **Download for Windows**. Direct installer link:
-
-   <https://discord.com/api/downloads/distributions/app/installers/latest?platform=win&channel=canary&arch=x64>
-
-3. Run the downloaded installer and wait for it to finish.
-4. Start Canary once and sign in. Let it finish any first-run update.
-5. Quit Canary completely, including the notification-area (tray) icon.
-
-The helper launches the Phoenix build that Canary installs. It does not download
-or install Discord itself.
-
-## Step 2 - Install Python
-
-Install **64-bit Python 3.10 or newer** from:
-
-<https://www.python.org/downloads/windows/>
-
-During setup, select **Add python.exe to PATH**. To verify the install, open
-Command Prompt and run:
-
-```powershell
-python --version
-```
-
-You should see `Python 3.10` or newer. If Windows opens the Microsoft Store
-instead, install Python from python.org and disable the `python.exe` app
-execution alias in Windows Settings.
-
-## Step 3 - Open the GUI
-
-1. Download this repository (**Code > Download ZIP**) and extract it, or
-   clone it. The package is expected under:
-
-   ```text
-   D:\discord\phoenix-runtime
-   ```
-
-   The GUI loads `phoenix_runtime.py` from its own folder, so the whole package
-   can be moved together.
-
-2. Make sure Canary is fully closed.
-
-3. Double-click either:
-
-   ```text
-   D:\discord\phoenix-runtime\phoenix_gui.pyw
-   D:\discord\phoenix-runtime\run_phoenix.bat
-   ```
-
-   `run_phoenix.bat` only locates 64-bit Python and opens the GUI.
-
-4. The location field defaults to:
-
-   ```text
-   %LOCALAPPDATA%\DiscordCanary
-   ```
-
-   If Canary is installed elsewhere, or its executable was renamed, click
-   **Folder...** or **EXE...** and select the correct folder or executable.
-
-5. Click **Check install** to validate the selected build, then
-   **Launch Canary**.
-
-Canary should open directly on **Friends**, without the Phoenix access screen.
-The GUI passes the selected path to the helper as `--target`.
+Click **Check install** to validate the selected build, then
+**Launch Canary**.
 
 Administrator rights are not required. Do not run Canary itself as
 administrator.
 
-If you prefer a terminal:
+For the terminal example, open Command Prompt in the extracted folder:
 
-```powershell
-cd /d D:\discord\phoenix-runtime
+```console
 python phoenix_runtime.py --target "C:\path\to\DiscordCanary.exe"
 ```
 
@@ -178,8 +111,6 @@ If any check fails, the helper stops and does not launch the unvalidated build.
 Run these from the helper folder:
 
 ```powershell
-cd /d D:\discord\phoenix-runtime
-
 # Validate the default installation without launching anything.
 python phoenix_runtime.py --check
 
@@ -209,10 +140,15 @@ Phoenix 2.0.101368: signature validation passed
 
 ## Troubleshooting
 
+Start with the message in **Activity**. In the example below, the selected path
+doesn't exist. Check the path in File Explorer or choose another location.
+
+![Activity panel showing Installation check failed because an example folder does not exist](docs/images/activity-error.png)
+
 | Problem | Fix |
 | --- | --- |
-| The GUI does not open | Run `python D:\discord\phoenix-runtime\phoenix_gui.pyw` from Command Prompt to see the error. Usually Python or Tkinter is missing. |
-| The batch window closes immediately | Open Command Prompt, run `D:\discord\phoenix-runtime\run_phoenix.bat`, and read the error. Usually Python is missing. |
+| The GUI does not open | Open Command Prompt in the extracted folder and run `python phoenix_gui.pyw` to see the error. |
+| The batch window closes immediately | Open Command Prompt in the extracted folder, run `run_phoenix.bat`, and read the message. |
 | `64-bit Python 3.10 or newer was not found` | Install 64-bit Python from python.org and enable **Add python.exe to PATH**. |
 | `No Discord Canary executable found` | Click **EXE...** and select the actual `DiscordCanary.exe`, even if it has been renamed. |
 | `Discord Canary is already running` | Quit Canary completely, including the tray icon, then run the GUI again. |
@@ -262,6 +198,7 @@ MIT. See [LICENSE](LICENSE).
 | `phoenix_runtime.py` | Runtime helper and build validation. |
 | `run_phoenix.bat` | Finds 64-bit Python 3.10+ and opens the GUI. |
 | `README.md` | This guide. |
+| `docs/images/` | Launcher screenshots with example paths. |
 | `LICENSE` | MIT license. |
 | `.gitignore` | Keeps generated logs and records out of Git. |
 | `records/` | Validation records, created after a successful launch. |
