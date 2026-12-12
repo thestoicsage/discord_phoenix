@@ -17,8 +17,9 @@ executable if the install was moved or the file was renamed.
 > your own risk. Runtime modification of the client may violate Discord's Terms
 > of Service.
 
-[Quick start](#quick-start) · [Using the GUI](#using-the-gui) ·
-[Troubleshooting](#troubleshooting) · [Technical details](#what-the-helper-changes)
+[Quick start](#quick-start) · [Workflow](#workflow) ·
+[Using the GUI](#using-the-gui) · [Troubleshooting](#troubleshooting) ·
+[Technical details](#what-the-helper-changes)
 
 ## Quick start
 
@@ -33,24 +34,45 @@ already installed.
    and extract it anywhere. Open the extracted folder and double-click
    `run_phoenix.bat`. Keep the launcher and helper files together. In the
    launcher, click **Install / Update Phoenix**, wait for Canary to install the
-   Phoenix build, then click **Launch Canary** with the runtime patch.
+   Phoenix build, then click **Launch Canary** with the runtime patch. See
+   [Workflow](#workflow) for the full sequence.
 
-## How the workflow runs
+## Workflow
 
-The launcher has one button per step:
+The launcher has a button for each step: install or update Phoenix on the first
+run, then launch. After Phoenix is installed, a normal launch is one click.
+
+![Phoenix Launcher with step 1 on Install / Update Phoenix and step 2 on Launch Canary; Check install is outlined as optional](docs/images/workflow.png)
+
+*Example path shown. First run or after a Canary update: **1 Install / Update
+Phoenix** then **2 Launch Canary**. **Check install** (dashed) is optional.*
+
+### First run or after a Canary update
 
 1. **Install / Update Phoenix** creates or updates
    `%LOCALAPPDATA%\DiscordCanary\launcher_settings.toml` so it contains
    `distribution = "phoenix"` (an existing file is backed up as `.bak`), starts
    Discord Canary normally, waits for its updater to install or update the
    Phoenix build, and then fully closes Canary.
-2. **Check install** validates the selected build without launching it.
-3. **Launch Canary** validates the build and applies the access patch in memory
-   only.
+2. **Launch Canary** validates the selected build and applies the access patch
+   in memory only. The helper exits immediately after the client starts.
+
+**Check install** is optional. It validates the selected build, prints the
+version, code offsets, and SHA-256 in **Activity**, and does not start Canary.
 
 Nothing downloads until you click **Install / Update Phoenix**. The first run
 can take a few minutes while Canary downloads the Phoenix build; the **Activity**
-panel shows progress. After Phoenix is installed, **Launch Canary** is enough.
+panel shows `Step 1/3`, `Step 2/3`, and `Step 3/3` while it works. Once Phoenix
+is installed, **Launch Canary** is enough.
+
+### Every later launch
+
+1. Quit Canary completely, including the tray icon.
+2. Open `run_phoenix.bat` and click **Launch Canary**.
+
+If Canary updates itself and installs a new `phoenix-<version>` build, click
+**Install / Update Phoenix** once, then **Launch Canary** again. See
+[Discord updates](#discord-updates).
 
 ## Using the GUI
 
@@ -160,12 +182,12 @@ Canary normally once, so it is the only diagnostic that opens Discord.
 Successful output looks like this:
 
 ```text
-Phoenix 2.0.101368: signature validation passed
-  executable: C:\Users\<you>\AppData\Local\DiscordCanary\phoenix-2.0.101368\DiscordCanary.exe
-  size: 531,284,920 bytes
-  sha256: cf955bf7...
-  grant: file 0xec963a7 -> rva 0xec96fa7; 84 c0 -> 0c 01
-  access-screen: file 0x6e0ae1b -> rva 0x6e0ba1b; 89 d8 -> b0 02
+Phoenix 2.0.101557: signature validation passed
+  executable: C:\Users\<you>\AppData\Local\DiscordCanary\phoenix-2.0.101557\DiscordCanary.exe
+  size: 546,495,416 bytes
+  sha256: 2fb5bbff...
+  grant: file 0xf0ed713 -> rva 0xf0ee313; 84 c0 -> 0c 01
+  access-screen: file 0x72c74c2 -> rva 0x72c80c2; 89 d8 -> b0 02
   on-disk state: original (runtime-only)
   launcher settings: C:\Users\<you>\AppData\Local\DiscordCanary\launcher_settings.toml
 ```
@@ -236,11 +258,11 @@ MIT. See [LICENSE](LICENSE).
 | `phoenix_runtime.py` | Runtime helper, Phoenix preparation, and build validation. |
 | `run_phoenix.bat` | Finds 64-bit Python 3.10+ and opens the GUI. |
 | `README.md` | This guide. |
-| `docs/images/` | Launcher screenshots with example paths. |
+| `docs/images/` | Annotated workflow shot, launcher shot, and error example. |
 | `LICENSE` | MIT license. |
 | `.gitignore` | Keeps generated logs and records out of Git. |
 | `records/` | Validation records, created after a successful launch. |
 | `phoenix-runtime.log` | Local log, created at runtime. |
 
-Verified against Phoenix `2.0.101368`. Other builds are accepted only when all
+Verified against Phoenix `2.0.101557`. Other builds are accepted only when all
 code signatures match.
